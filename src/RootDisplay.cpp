@@ -233,6 +233,12 @@ bool RootDisplay::process(InputEvents* event)
 	
 	if (!screenStack.empty()) {
 		result = screenStack.back()->process(event) || event->isTouchDrag();
+
+		// Element::process isn't called for the root here, so handle its pending redraws
+		result |= this->needsRedraw || this->futureRedrawCounter > 0;
+		this->needsRedraw = false;
+		if (this->futureRedrawCounter > 0)
+			this->futureRedrawCounter--;
 	} else {
 		// keep processing child elements
 		result = super::process(event) || event->isTouchDrag();
@@ -282,7 +288,9 @@ void RootDisplay::update()
 void RootDisplay::requestQuit()
 {
 	// if we've already requested quit, don't proceed
-	if (hasRequestedQuit) {
+	// (on wiiu, SDL_QUIT means that procui is already exiting, for example from the HOME menu, and
+	// isAppRunning is false by then: SYSLaunchMenu must not be called again)
+	if (hasRequestedQuit || !isAppRunning) {
 		return;
 	}
 	hasRequestedQuit = true;
@@ -298,13 +306,24 @@ void RootDisplay::requestQuit()
 int RootDisplay::mainLoop()
 {
 #ifdef __WIIU__
+	// SDL2 runs the procui loop inside of SDL_PollEvent, so there must not be another one here.
+	// These callbacks only follow its state.
+
 	// setup procui callback for resuming application to force a chesto render
 	// https://stackoverflow.com/a/56145528 and http://bannalia.blogspot.com/2016/07/passing-capturing-c-lambda-functions-as.html
 	auto updateDisplay = +[](void* display) -> unsigned int {
+		((RootDisplay*)display)->isInForeground = true;
 		((RootDisplay*)display)->futureRedrawCounter = 10;
 		return 0;
 	};
 	ProcUIRegisterCallback(PROCUI_CALLBACK_ACQUIRE, updateDisplay, this, 100);
+
+	// SDL2 frees the screen buffers when leaving the foreground, so we can't draw until we're back
+	auto stopDrawing = +[](void* display) -> unsigned int {
+		((RootDisplay*)display)->isInForeground = false;
+		return 0;
+	};
+	ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, stopDrawing, this, 100);
 
 	// also, register a callback for when we need to quit, to break out the main loop
 	// (other platforms will do this directly, but wiiu needs procui to do stuff first)
@@ -354,7 +373,7 @@ int RootDisplay::mainLoop()
 		processDeferredActions();
 
 		// draw the display if we processed an event or the view
-		if (viewChanged)
+		if (viewChanged && isInForeground)
 			this->render(NULL);
 		else
 		{

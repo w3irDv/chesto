@@ -100,6 +100,7 @@ private:
 	// to break out. Instead, call requestQuit() which will update it if needed
 	bool hasRequestedQuit = false;
 	bool isAppRunning = true;
+	bool isInForeground = true;
 };
 
 } // namespace Chesto
